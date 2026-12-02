@@ -171,7 +171,9 @@ const runChallenge = (
   optionOverrides: Record<string, unknown> = {},
   runtimeCommunity: unknown = createRuntimeCommunity().community,
 ) => {
-  const challengeFile = ChallengeFileFactory({ challengeSettings: settings(optionOverrides) });
+  const challengeFile = ChallengeFileFactory({
+    challengeSettings: settings(optionOverrides),
+  });
   return challengeFile.getChallenge({
     challengeRequestMessage: request,
     challengeIndex: 0,
@@ -207,7 +209,9 @@ describe("Robot9000 normalization", () => {
 
 describe("Bitsocial r9k challenge package", () => {
   it("exposes Robot9000 metadata and configurable defaults", () => {
-    const challengeFile = ChallengeFileFactory({ challengeSettings: {} as CommunityChallengeSetting });
+    const challengeFile = ChallengeFileFactory({
+      challengeSettings: {} as CommunityChallengeSetting,
+    });
     const options = challengeFile.optionInputs?.map((input) => input.option);
 
     expect(challengeFile.type).toBe("text/plain");
