@@ -114,7 +114,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@bitsocial/r9k-challenge@workspace:."
   dependencies:
-    "@pkcprotocol/pkc-js": "npm:0.0.163"
+    "@pkcprotocol/pkc-js": "npm:0.0.171"
     "@release-it/conventional-changelog": "npm:10.0.1"
     "@types/better-sqlite3": "npm:7.6.13"
     "@types/node": "npm:24.10.1"
@@ -2449,9 +2449,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@pkcprotocol/pkc-js@npm:0.0.163":
-  version: 0.0.163
-  resolution: "@pkcprotocol/pkc-js@npm:0.0.163"
+"@pkcprotocol/pkc-js@npm:0.0.171":
+  version: 0.0.171
+  resolution: "@pkcprotocol/pkc-js@npm:0.0.171"
   dependencies:
     "@enhances/with-resolvers": "npm:0.0.5"
     "@helia/bitswap": "npm:4.0.20"
@@ -2473,7 +2473,7 @@ __metadata:
     "@multiformats/murmur3": "npm:2.2.5"
     "@noble/curves": "npm:2.4.0"
     "@noble/hashes": "npm:2.4.0"
-    "@pkcprotocol/pkc-logger": "npm:0.1.0"
+    "@pkcprotocol/pkc-logger": "npm:0.3.1"
     "@types/better-sqlite3": "npm:7.6.13"
     assert: "npm:2.1.0"
     better-sqlite3: "npm:12.9.0"
@@ -2499,7 +2499,6 @@ __metadata:
     limiter-es6-compat: "npm:2.1.2"
     localforage: "npm:1.10.0"
     lodash.merge: "npm:4.6.2"
-    lru-cache: "npm:10.1.0"
     multiformats: "npm:14.0.7"
     node-forge: "npm:1.4.2"
     open-graph-scraper: "npm:6.11.0"
@@ -2521,16 +2520,16 @@ __metadata:
     uuid: "npm:14.0.3"
     ws: "npm:8.22.0"
     zod: "npm:4.6.7"
-  checksum: 10c0/1c7005129531b402dbcb6c3aad5613ac5b8868374d9560616d23fa97bd9e57c690c2633a87abc53be4366281664012c37ba5907c4f66f140ef246817a2c8d001
+  checksum: 10c0/55cafc51e4cdfe54a1ea0689e50d2e01352dd257979f8b2a952aae967e7a6861730198d448eb211f3a27e095c9db328d94be1f68630b40d97944acd7261880d5
   languageName: node
   linkType: hard
 
-"@pkcprotocol/pkc-logger@npm:0.1.0":
-  version: 0.1.0
-  resolution: "@pkcprotocol/pkc-logger@npm:0.1.0"
+"@pkcprotocol/pkc-logger@npm:0.3.1":
+  version: 0.3.1
+  resolution: "@pkcprotocol/pkc-logger@npm:0.3.1"
   dependencies:
     debug: "npm:4.4.3"
-  checksum: 10c0/f37dad95e940685d0afa5f3dbecf6dd172bcb9985890807d5d1d09151516e7b8c58f551daaa5c7830e56b9a674fe6b3f4ec4d882d2d9e84a34031a73ed24aa31
+  checksum: 10c0/902aefb362b36801234d52c466401ae9d300750d5ac89ee7a48e0c1ee3c64612f6db92f40d81d9093de7b1b45e3b5bc69630f30fa1d375815d7053e9ddd43220
   languageName: node
   linkType: hard
 
@@ -6658,13 +6657,6 @@ __metadata:
   version: 5.3.2
   resolution: "long@npm:5.3.2"
   checksum: 10c0/7130fe1cbce2dca06734b35b70d380ca3f70271c7f8852c922a7c62c86c4e35f0c39290565eca7133c625908d40e126ac57c02b1b1a4636b9457d77e1e60b981
-  languageName: node
-  linkType: hard
-
-"lru-cache@npm:10.1.0":
-  version: 10.1.0
-  resolution: "lru-cache@npm:10.1.0"
-  checksum: 10c0/778bc8b2626daccd75f24c4b4d10632496e21ba064b126f526c626fbdbc5b28c472013fccd45d7646b9e1ef052444824854aed617b59cd570d01a8b7d651fc1e
   languageName: node
   linkType: hard
 

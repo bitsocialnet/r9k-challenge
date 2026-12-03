@@ -590,8 +590,17 @@ const getChallenge = async ({
   }
 };
 
-function ChallengeFileFactory(_challengeSettings: unknown): ChallengeFileInput {
-  return { getChallenge, optionInputs, type, description };
+function ChallengeFileFactory({
+  challengeSettings,
+}: {
+  challengeSettings: unknown;
+}): ChallengeFileInput {
+  return {
+    getChallenge: (args) => getChallenge({ ...args, challengeSettings }),
+    optionInputs,
+    type,
+    description,
+  };
 }
 
 export default ChallengeFileFactory;
