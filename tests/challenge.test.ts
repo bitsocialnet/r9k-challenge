@@ -597,7 +597,7 @@ describe("Robot9000 originality reservations", () => {
         community,
       );
       expect(raced).toMatchObject({ success: false });
-      expect(raced.error).toContain("Exact repost detected");
+      expect(raced.error).toContain("pending");
 
       advanceSeconds(reservationSeconds);
 
@@ -608,6 +608,27 @@ describe("Robot9000 originality reservations", () => {
           community,
         ),
       ).resolves.toEqual({ success: true });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("does not extend the first reservation or penalize other authors for unconfirmed text", async () => {
+    const { community, db } = createSqliteCommunity();
+    const send = (authorAddress: string) =>
+      runChallenge(
+        createCommentRequest("pending text", { authorAddress }),
+        {},
+        community,
+      );
+    try {
+      expect(await send("author-1")).toEqual({ success: true });
+      advanceSeconds(reservationSeconds - 1);
+      expect(await send("author-1")).toEqual({ success: true });
+      expect(await send("author-2")).toMatchObject({ success: false });
+      expect.soft((await communityState()).authors).toEqual({});
+      advanceSeconds(1);
+      expect(await send("author-3")).toEqual({ success: true });
     } finally {
       db.close();
     }

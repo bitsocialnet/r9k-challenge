@@ -455,7 +455,7 @@ const communityDatabaseHasOriginal = ({
   );
 
 const isReservationActive = (entry: OriginalEntry, now: number) =>
-  entry.lastSeenAt + ORIGINAL_RESERVATION_SECONDS > now;
+  entry.firstSeenAt + ORIGINAL_RESERVATION_SECONDS > now;
 
 const pruneExpiredReservations = (
   communityState: CommunityState,
@@ -546,10 +546,7 @@ const checkOriginality = async ({
 
     const normalizedHash = sha256(normalizedText);
     const reservation = communityState.originals[normalizedHash];
-    if (
-      (reservation && reservation.authorKey !== target.authorKey) ||
-      communityDatabaseHasOriginal({ db, target, normalizedText, options })
-    ) {
+    if (communityDatabaseHasOriginal({ db, target, normalizedText, options })) {
       const penalty = registerViolation({
         communityState,
         authorKey: target.authorKey,
@@ -567,6 +564,16 @@ const checkOriginality = async ({
           transgressions: penalty.transgressions,
           banExpiresAt: penalty.banExpiresAt,
         }),
+      );
+    }
+
+    // An abandoned request must not let one author impose a ban on another.
+    // Only the database can confirm a repost. A pending collision still waits.
+    if (reservation && reservation.authorKey !== target.authorKey) {
+      log("Rejected text reserved by another pending publication");
+      return reject(
+        options,
+        "Another publication with this text is pending. Try again later.",
       );
     }
 

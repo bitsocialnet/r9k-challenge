@@ -56,7 +56,7 @@ Posts require enough original content to avoid low-effort duplicates. This packa
 - Posts need text; image-only posts fail.
 - A failed originality attempt temporarily bans the author for `2^n` seconds, where `n` is the current transgression count.
 - The transgression count decays by one every `transgressionDecayIntervalSeconds`.
-- State stores temporary-ban counters and, for 10 minutes after Robot9000 allows a text, a SHA-256 hash of it reserved for that author, not raw post text. The reservation stops another author from posting the same text before the first publication is stored. It is not a confirmation that the text was published: the same author can send the text again after another challenge failed, and once it expires only the local database scan decides originality.
+- State stores temporary-ban counters and, for 10 minutes from the first time Robot9000 allows a text, a SHA-256 hash of it reserved for that author, not raw post text. The reservation stops another author from posting the same text before the first publication is stored. It is not a confirmation that the text was published: the same author can retry without extending the reservation. Other authors must wait, but a pending reservation alone never incurs a ban. Once it expires only the local database scan decides originality.
 
 ## Ban Semantics
 
