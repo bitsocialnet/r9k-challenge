@@ -1,10 +1,11 @@
-import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { z } from "zod";
 import type {
   ChallengeFileInput,
+  GetChallengeArgsInput,
   ChallengeResultInput,
 } from "@pkcprotocol/pkc-js/dist/node/community/types.js";
 import type { DecryptedChallengeRequestMessageTypeWithCommunityAuthor } from "@pkcprotocol/pkc-js/dist/node/pubsub-messages/types.js";
@@ -19,12 +20,19 @@ const type = "text/plain";
 const description =
   "Reject exact text reposts with Robot9000-style escalating temporary bans.";
 const STATE_VERSION = 1;
+// getChallenge() runs before the publication is stored, and pkc-js offers no
+// hook to confirm or roll back. An allowed text is therefore only reserved for
+// its author long enough to cover answering other challenges and the node
+// storing the comment or refreshing an edit; after that the comments database
+// is the only record of what was posted.
+const ORIGINAL_RESERVATION_SECONDS = 10 * 60;
 
 const OriginalEntrySchema = z
   .object({
     firstSeenAt: z.number().int().nonnegative(),
     lastSeenAt: z.number().int().nonnegative(),
     normalizedLength: z.number().int().nonnegative(),
+    authorKey: z.string().optional(),
   })
   .strict();
 
@@ -50,6 +58,7 @@ const StateFileSchema = z
   })
   .strict();
 
+type OriginalEntry = z.infer<typeof OriginalEntrySchema>;
 type AuthorPenalty = z.infer<typeof AuthorPenaltySchema>;
 type CommunityState = z.infer<typeof CommunityStateSchema>;
 type StateFile = z.infer<typeof StateFileSchema>;
@@ -91,6 +100,7 @@ type ExistingCommentRow = {
   cid?: string;
   title?: string | null;
   content?: string | null;
+  editContent?: unknown;
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -145,9 +155,17 @@ const readState = async (statePath: string): Promise<StateFile> => {
 
 const writeState = async (statePath: string, state: StateFile) => {
   await mkdir(dirname(statePath), { recursive: true });
-  const temporaryPath = `${statePath}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(temporaryPath, `${JSON.stringify(state, null, 2)}\n`, "utf8");
-  await rename(temporaryPath, statePath);
+  const temporaryPath = `${statePath}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporaryPath, `${JSON.stringify(state, null, 2)}\n`, {
+      mode: 0o600,
+      flag: "wx",
+    });
+    await rename(temporaryPath, statePath);
+  } catch (error) {
+    await rm(temporaryPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
 };
 
 const withState = async <T>(
@@ -377,6 +395,23 @@ const getStoredCommentText = (row: ExistingCommentRow) =>
     .filter((part): part is string => part !== undefined)
     .join("\n");
 
+// A comment counts with its original text and, once the author edited it,
+// with the edited text that commentUpdates.edit.content now shows. The edited
+// and original content also count without the title, because a content edit
+// request carries only the content.
+const getStoredCommentTexts = (row: ExistingCommentRow) => {
+  const texts = [getStoredCommentText(row)];
+  if (row.title && typeof row.content === "string") texts.push(row.content);
+  if (typeof row.editContent === "string") {
+    texts.push(getStoredCommentText({ ...row, content: row.editContent }));
+    if (row.title) texts.push(row.editContent);
+  }
+  return texts;
+};
+
+// Comments waiting for approval count: approving them clears pendingApproval,
+// so they would otherwise become duplicates. Disapproved comments are purged
+// or marked approved = 0, which frees their text.
 const queryExistingCommentRows = (
   db: SqliteDatabase,
   excludeCid: string | undefined,
@@ -384,11 +419,11 @@ const queryExistingCommentRows = (
   db
     .prepare(
       `
-      SELECT c.cid, c.title, c.content
+      SELECT c.cid, c.title, c.content,
+        json_extract(cu.edit, '$.content') AS editContent
       FROM comments c
       LEFT JOIN commentUpdates cu ON cu.cid = c.cid
       WHERE (? IS NULL OR c.cid != ?)
-        AND (c.pendingApproval IS NULL OR c.pendingApproval != 1)
         AND COALESCE(cu.approved, 1) != 0
         AND (cu.removed IS NULL OR cu.removed IS NOT 1)
         AND (
@@ -413,18 +448,32 @@ const communityDatabaseHasOriginal = ({
   normalizedText: string;
   options: ParsedOptions;
 }) =>
-  queryExistingCommentRows(db, target.excludeCid).some(
-    (row) =>
-      normalizeRobot9000Text(getStoredCommentText(row), options) ===
-      normalizedText,
+  queryExistingCommentRows(db, target.excludeCid).some((row) =>
+    getStoredCommentTexts(row).some(
+      (text) => normalizeRobot9000Text(text, options) === normalizedText,
+    ),
   );
+
+const isReservationActive = (entry: OriginalEntry, now: number) =>
+  entry.firstSeenAt + ORIGINAL_RESERVATION_SECONDS > now;
+
+const pruneExpiredReservations = (
+  communityState: CommunityState,
+  now: number,
+) => {
+  for (const [hash, entry] of Object.entries(communityState.originals)) {
+    if (!isReservationActive(entry, now)) delete communityState.originals[hash];
+  }
+};
 
 const checkOriginality = async ({
   target,
   communityKey,
   db,
   options,
+  log,
 }: {
+  log: GetChallengeArgsInput["log"];
   target: PublicationTarget;
   communityKey: string;
   db: SqliteDatabase;
@@ -436,8 +485,10 @@ const checkOriginality = async ({
 
   return withState(statePath, async (state) => {
     const communityState = getCommunityState(state, communityKey);
+    pruneExpiredReservations(communityState, now);
 
     if (!target.authorKey) {
+      log("Rejected publication with missing author");
       return reject(
         options,
         getViolationMessage({ violation: "missing-author" }),
@@ -456,6 +507,9 @@ const checkOriginality = async ({
     }
 
     if (currentPenalty?.banExpiresAt && currentPenalty.banExpiresAt > now) {
+      log(
+        `Rejected publication during active ban, expires ${currentPenalty.banExpiresAt}`,
+      );
       return reject(
         options,
         getViolationMessage({
@@ -477,6 +531,9 @@ const checkOriginality = async ({
         now,
         options,
       });
+      log(
+        `Rejected ${violation}, transgression ${penalty.transgressions}, ban expires ${penalty.banExpiresAt}`,
+      );
       return reject(
         options,
         `${getViolationMessage({
@@ -488,16 +545,17 @@ const checkOriginality = async ({
     }
 
     const normalizedHash = sha256(normalizedText);
-    if (
-      communityState.originals[normalizedHash] ||
-      communityDatabaseHasOriginal({ db, target, normalizedText, options })
-    ) {
+    const reservation = communityState.originals[normalizedHash];
+    if (communityDatabaseHasOriginal({ db, target, normalizedText, options })) {
       const penalty = registerViolation({
         communityState,
         authorKey: target.authorKey,
         now,
         options,
       });
+      log(
+        `Rejected duplicate, transgression ${penalty.transgressions}, ban expires ${penalty.banExpiresAt}`,
+      );
       return reject(
         options,
         getViolationMessage({
@@ -509,10 +567,21 @@ const checkOriginality = async ({
       );
     }
 
+    // An abandoned request must not let one author impose a ban on another.
+    // Only the database can confirm a repost. A pending collision still waits.
+    if (reservation && reservation.authorKey !== target.authorKey) {
+      log("Rejected text reserved by another pending publication");
+      return reject(
+        options,
+        "Another publication with this text is pending. Try again later.",
+      );
+    }
+
     communityState.originals[normalizedHash] = {
-      firstSeenAt: now,
+      firstSeenAt: reservation?.firstSeenAt ?? now,
       lastSeenAt: now,
       normalizedLength: normalizedText.length,
+      authorKey: target.authorKey,
     };
 
     return allow();
@@ -549,13 +618,16 @@ const getChallenge = async ({
   challengeRequestMessage,
   community,
   challengeSettings,
+  log,
 }: {
+  log: GetChallengeArgsInput["log"];
   challengeRequestMessage: ChallengeRequest;
   community: unknown;
   challengeSettings: unknown;
 }): Promise<ChallengeResultInput> => {
   const parsedOptions = parseOptions(challengeSettings);
   if (!parsedOptions.success) {
+    log("Rejected publication with invalid options");
     return {
       success: false,
       error: `${DEFAULT_ERROR} Invalid options: ${parsedOptions.error.message}`,
@@ -567,6 +639,7 @@ const getChallenge = async ({
 
   const db = getCommunityDatabase(community);
   if (!db) {
+    log("Community database unavailable");
     return reject(
       parsedOptions.data,
       "Robot9000 community database is unavailable.",
@@ -579,14 +652,17 @@ const getChallenge = async ({
       communityKey: getCommunityKey(community),
       db,
       options: parsedOptions.data,
+      log,
     });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Unknown state error";
-    return reject(
-      parsedOptions.data,
-      `Robot9000 state unavailable: ${message}`,
-    );
+    const code =
+      isNodeError(error) &&
+      typeof error.code === "string" &&
+      /^[A-Z0-9_]{2,40}$/.test(error.code)
+        ? ` (${error.code})`
+        : "";
+    log(`Robot9000 state unavailable${code}`);
+    return reject(parsedOptions.data, "Robot9000 state unavailable.");
   }
 };
 
@@ -594,6 +670,7 @@ function ChallengeFileFactory({
   challengeSettings,
 }: {
   challengeSettings: unknown;
+  log: GetChallengeArgsInput["log"];
 }): ChallengeFileInput {
   return {
     getChallenge: (args) => getChallenge({ ...args, challengeSettings }),
