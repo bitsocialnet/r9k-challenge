@@ -401,10 +401,10 @@ const getStoredCommentText = (row: ExistingCommentRow) =>
 // request carries only the content.
 const getStoredCommentTexts = (row: ExistingCommentRow) => {
   const texts = [getStoredCommentText(row)];
-  if (row.title && row.content) texts.push(row.content);
+  if (row.title && typeof row.content === "string") texts.push(row.content);
   if (typeof row.editContent === "string") {
     texts.push(getStoredCommentText({ ...row, content: row.editContent }));
-    if (row.title && row.editContent) texts.push(row.editContent);
+    if (row.title) texts.push(row.editContent);
   }
   return texts;
 };

@@ -773,6 +773,29 @@ describe("Robot9000 originality reservations", () => {
     }
   });
 
+  it.each([
+    { content: "", edit: undefined },
+    { content: "original", edit: JSON.stringify({ content: "" }) },
+  ])(
+    "detects an empty content-only edit when empty strings are allowed ($content)",
+    async (row) => {
+      const { community, db } = createSqliteCommunity([
+        { cid: "comment-1", title: "Title", ...row },
+        { cid: "comment-2", content: "other post" },
+      ]);
+      try {
+        const result = await runChallenge(
+          createContentEditRequest("", { commentCid: "comment-2" }),
+          { requireText: "false", minimumOriginalContentLength: "0" },
+          community,
+        );
+        expect(result.error).toContain("Exact repost detected");
+      } finally {
+        db.close();
+      }
+    },
+  );
+
   it("protects a titled post's edited content without its title", async () => {
     // A content edit request carries only the new content, so the edited
     // content counts on its own as well as with the post's title.
