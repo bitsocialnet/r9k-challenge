@@ -1,10 +1,11 @@
-import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { z } from "zod";
 import type {
   ChallengeFileInput,
+  GetChallengeArgsInput,
   ChallengeResultInput,
 } from "@pkcprotocol/pkc-js/dist/node/community/types.js";
 import type { DecryptedChallengeRequestMessageTypeWithCommunityAuthor } from "@pkcprotocol/pkc-js/dist/node/pubsub-messages/types.js";
@@ -154,9 +155,17 @@ const readState = async (statePath: string): Promise<StateFile> => {
 
 const writeState = async (statePath: string, state: StateFile) => {
   await mkdir(dirname(statePath), { recursive: true });
-  const temporaryPath = `${statePath}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(temporaryPath, `${JSON.stringify(state, null, 2)}\n`, "utf8");
-  await rename(temporaryPath, statePath);
+  const temporaryPath = `${statePath}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporaryPath, `${JSON.stringify(state, null, 2)}\n`, {
+      mode: 0o600,
+      flag: "wx",
+    });
+    await rename(temporaryPath, statePath);
+  } catch (error) {
+    await rm(temporaryPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
 };
 
 const withState = async <T>(
@@ -388,16 +397,17 @@ const getStoredCommentText = (row: ExistingCommentRow) =>
 
 // A comment counts with its original text and, once the author edited it,
 // with the edited text that commentUpdates.edit.content now shows. The edited
-// content also counts without the title, because a content edit request
-// carries only the content.
-const getStoredCommentTexts = (row: ExistingCommentRow) =>
-  typeof row.editContent === "string"
-    ? [
-        getStoredCommentText(row),
-        getStoredCommentText({ ...row, content: row.editContent }),
-        row.editContent,
-      ]
-    : [getStoredCommentText(row)];
+// and original content also count without the title, because a content edit
+// request carries only the content.
+const getStoredCommentTexts = (row: ExistingCommentRow) => {
+  const texts = [getStoredCommentText(row)];
+  if (row.title && row.content) texts.push(row.content);
+  if (typeof row.editContent === "string") {
+    texts.push(getStoredCommentText({ ...row, content: row.editContent }));
+    if (row.title && row.editContent) texts.push(row.editContent);
+  }
+  return texts;
+};
 
 // Comments waiting for approval count: approving them clears pendingApproval,
 // so they would otherwise become duplicates. Disapproved comments are purged
@@ -461,7 +471,9 @@ const checkOriginality = async ({
   communityKey,
   db,
   options,
+  log,
 }: {
+  log: GetChallengeArgsInput["log"];
   target: PublicationTarget;
   communityKey: string;
   db: SqliteDatabase;
@@ -476,6 +488,7 @@ const checkOriginality = async ({
     pruneExpiredReservations(communityState, now);
 
     if (!target.authorKey) {
+      log("Rejected publication with missing author");
       return reject(
         options,
         getViolationMessage({ violation: "missing-author" }),
@@ -494,6 +507,9 @@ const checkOriginality = async ({
     }
 
     if (currentPenalty?.banExpiresAt && currentPenalty.banExpiresAt > now) {
+      log(
+        `Rejected publication during active ban, expires ${currentPenalty.banExpiresAt}`,
+      );
       return reject(
         options,
         getViolationMessage({
@@ -515,6 +531,9 @@ const checkOriginality = async ({
         now,
         options,
       });
+      log(
+        `Rejected ${violation}, transgression ${penalty.transgressions}, ban expires ${penalty.banExpiresAt}`,
+      );
       return reject(
         options,
         `${getViolationMessage({
@@ -537,6 +556,9 @@ const checkOriginality = async ({
         now,
         options,
       });
+      log(
+        `Rejected duplicate, transgression ${penalty.transgressions}, ban expires ${penalty.banExpiresAt}`,
+      );
       return reject(
         options,
         getViolationMessage({
@@ -589,13 +611,16 @@ const getChallenge = async ({
   challengeRequestMessage,
   community,
   challengeSettings,
+  log,
 }: {
+  log: GetChallengeArgsInput["log"];
   challengeRequestMessage: ChallengeRequest;
   community: unknown;
   challengeSettings: unknown;
 }): Promise<ChallengeResultInput> => {
   const parsedOptions = parseOptions(challengeSettings);
   if (!parsedOptions.success) {
+    log("Rejected publication with invalid options");
     return {
       success: false,
       error: `${DEFAULT_ERROR} Invalid options: ${parsedOptions.error.message}`,
@@ -607,6 +632,7 @@ const getChallenge = async ({
 
   const db = getCommunityDatabase(community);
   if (!db) {
+    log("Community database unavailable");
     return reject(
       parsedOptions.data,
       "Robot9000 community database is unavailable.",
@@ -619,19 +645,32 @@ const getChallenge = async ({
       communityKey: getCommunityKey(community),
       db,
       options: parsedOptions.data,
+      log,
     });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Unknown state error";
-    return reject(
-      parsedOptions.data,
-      `Robot9000 state unavailable: ${message}`,
-    );
+    const code =
+      isNodeError(error) &&
+      typeof error.code === "string" &&
+      /^[A-Z0-9_]{2,40}$/.test(error.code)
+        ? ` (${error.code})`
+        : "";
+    log(`Robot9000 state unavailable${code}`);
+    return reject(parsedOptions.data, "Robot9000 state unavailable.");
   }
 };
 
-function ChallengeFileFactory(_challengeSettings: unknown): ChallengeFileInput {
-  return { getChallenge, optionInputs, type, description };
+function ChallengeFileFactory({
+  challengeSettings,
+}: {
+  challengeSettings: unknown;
+  log: GetChallengeArgsInput["log"];
+}): ChallengeFileInput {
+  return {
+    getChallenge: (args) => getChallenge({ ...args, challengeSettings }),
+    optionInputs,
+    type,
+    description,
+  };
 }
 
 export default ChallengeFileFactory;

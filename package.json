@@ -1,6 +1,6 @@
 {
   "name": "@bitsocial/r9k-challenge",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Robot9000-style originality challenge for Bitsocial communities",
   "keywords": [
     "bitsocial",
@@ -54,8 +54,16 @@
   "dependencies": {
     "zod": "4.3.5"
   },
+  "peerDependencies": {
+    "@pkcprotocol/pkc-js": ">=0.0.171"
+  },
+  "peerDependenciesMeta": {
+    "@pkcprotocol/pkc-js": {
+      "optional": true
+    }
+  },
   "devDependencies": {
-    "@pkcprotocol/pkc-js": "0.0.96",
+    "@pkcprotocol/pkc-js": "0.0.194",
     "@release-it/conventional-changelog": "10.0.1",
     "@types/better-sqlite3": "7.6.13",
     "@types/node": "24.10.1",

@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CommunityChallengeSetting } from "@pkcprotocol/pkc-js/dist/node/community/types.js";
 import type { DecryptedChallengeRequestMessageTypeWithCommunityAuthor } from "@pkcprotocol/pkc-js/dist/node/pubsub-messages/types.js";
+import Logger, { createLogger } from "@pkcprotocol/pkc-logger";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ChallengeFileFactory, { normalizeRobot9000Text } from "../src/index.js";
@@ -177,17 +178,22 @@ const createVoteRequest = () =>
   }) as DecryptedChallengeRequestMessageTypeWithCommunityAuthor;
 
 let storedComments: StoredCommentRow[];
+const log = createLogger({ namespace: "r9k:test" });
 
 const runChallenge = async (
   request: DecryptedChallengeRequestMessageTypeWithCommunityAuthor,
   optionOverrides: Record<string, unknown> = {},
   runtimeCommunity?: unknown,
+  requestLog = log,
 ) => {
-  const challengeFile = ChallengeFileFactory(settings(optionOverrides));
-  const result = await challengeFile.getChallenge({
+  const challengeFile = ChallengeFileFactory({
     challengeSettings: settings(optionOverrides),
+    log,
+  });
+  const result = await challengeFile.getChallenge({
     challengeRequestMessage: request,
     challengeIndex: 0,
+    log: requestLog,
     community:
       runtimeCommunity ?? createRuntimeCommunity(storedComments).community,
   });
@@ -240,7 +246,10 @@ describe("Robot9000 normalization", () => {
 
 describe("Bitsocial r9k challenge package", () => {
   it("exposes Robot9000 metadata and configurable defaults", () => {
-    const challengeFile = ChallengeFileFactory({} as CommunityChallengeSetting);
+    const challengeFile = ChallengeFileFactory({
+      challengeSettings: {} as CommunityChallengeSetting,
+      log,
+    });
     const options = challengeFile.optionInputs?.map((input) => input.option);
 
     expect(challengeFile.type).toBe("text/plain");
@@ -252,6 +261,56 @@ describe("Bitsocial r9k challenge package", () => {
     expect(options).toContain("blockUnicode");
     expect(options).toContain("stripBacklinks");
     expect(options).toContain("requireText");
+  });
+
+  it("logs only the rejection category and penalty through the request logger", async () => {
+    const namespace = "r9k:privacy";
+    const requestLog = createLogger({
+      namespace,
+      tags: { challengeIndex: "2" },
+    });
+    const check = (options = {}, community?: unknown) =>
+      runChallenge(
+        createCommentRequest("private post"),
+        options,
+        community,
+        requestLog,
+      );
+    const previous = process.env.DEBUG;
+    Logger.enable(namespace);
+    try {
+      expect(await check()).toEqual({ success: true });
+      expect(requestLog.getLogs().entries).toHaveLength(0);
+      await check({ error: "secret message" });
+      await check();
+      await check({}, baseCommunity);
+      await check({ minimumOriginalContentLength: "invalid-setting" });
+      const result = await check({ statePath: tempDir });
+      expect(result.error).not.toContain(tempDir);
+      const entries = requestLog.getLogs().entries;
+      expect(entries.map((entry) => entry.msg)).toEqual([
+        expect.stringMatching(/duplicate.*transgression.*1.*expires/i),
+        expect.stringMatching(/active ban/i),
+        expect.stringMatching(/database unavailable/i),
+        expect.stringMatching(/invalid options/i),
+        expect.stringMatching(/state unavailable/i),
+      ]);
+      for (const entry of entries) {
+        expect(entry.tags).toEqual({ challengeIndex: "2" });
+        expect(entry.msg).not.toMatch(
+          /private post|secret message|invalid-setting/,
+        );
+        expect(entry.msg).not.toContain(tempDir);
+      }
+    } finally {
+      if (previous) Logger.enable(previous);
+      else Logger.disable();
+    }
+  });
+
+  it("writes the penalty state with private permissions", async () => {
+    await runChallenge(createCommentRequest("secret text"));
+    expect((await stat(statePath)).mode & 0o777).toBe(0o600);
   });
 
   it("allows unique text and persists only the normalized text hash", async () => {
@@ -729,6 +788,11 @@ describe("Robot9000 originality reservations", () => {
 
     try {
       for (const request of [
+        createContentEditRequest("original wording", {
+          commentCid: "comment-2",
+          authorAddress: "author-5",
+          signaturePublicKey: "signer-5",
+        }),
         createCommentRequest("edited wording", { authorAddress: "author-2" }),
         createContentEditRequest("edited wording", {
           commentCid: "comment-2",
